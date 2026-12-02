@@ -34,19 +34,18 @@ Keine Installation nötig (Windows 10/11, 64 Bit).
 Braucht nur [Go](https://go.dev) (1.24+), läuft auch unter Linux/macOS:
 
 ```sh
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-H windowsgui -s -w" -o KatzenCasino.exe .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-H windowsgui -s -w -X main.version=v$(cat VERSION)" -o KatzenCasino.exe .
 ```
 
 Icon, Manifest und Versionsinfo stecken in `rsrc_windows_amd64.syso` (erzeugt aus `app.rc`).
 
 ## Neue Version veröffentlichen
 
-Ein Tag pushen, den Rest erledigt GitHub Actions (baut die `.exe` und hängt die ZIP an ein neues Release):
+1. Nummer in `VERSION` erhöhen (z. B. `1.2.0`) und in der README unter **Versionen** eine Zeile `- **v1.2.0** – …` ergänzen.
+2. Auf `main` pushen.
 
-```sh
-git tag v1.2.0
-git push origin v1.2.0
-```
+GitHub Actions baut dann die `.exe`, erstellt das Tag `v1.2.0` und ein Release mit `KatzenCasino.zip`.
+Pushes ohne neue Versionsnummer bauen nur (Download unter *Actions → Artefakte*), ohne Release.
 
 ## Versionen
 

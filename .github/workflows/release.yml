@@ -1,8 +1,11 @@
 name: Build & Release
 
+# Bei jedem Push auf main wird die .exe gebaut.
+# Steht in VERSION eine Nummer, für die es noch kein Release gibt,
+# wird automatisch ein neues Release (mit Tag) samt KatzenCasino.zip erstellt.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -18,24 +21,43 @@ jobs:
         with:
           go-version: "1.24"
 
-      - name: Build KatzenCasino.exe
+      - name: Version lesen
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION="${GITHUB_REF_NAME}"
+          V="v$(tr -d ' \r\n' < VERSION)"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+          # Changelog-Zeile aus der README als Release-Text
+          grep -F -- "- **$V**" README.md | sed 's/^- //' > release-notes.md || true
+          echo "Version: $V"
+
+      - name: KatzenCasino.exe bauen
+        run: |
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
-            go build -trimpath -ldflags "-H windowsgui -s -w -X main.version=${VERSION}" -o KatzenCasino.exe .
+            go build -trimpath -ldflags "-H windowsgui -s -w -X main.version=${{ steps.ver.outputs.version }}" -o KatzenCasino.exe .
           mkdir -p dist/KatzenCasino
           cp KatzenCasino.exe dist/KatzenCasino/
           cd dist && zip -r KatzenCasino.zip KatzenCasino
 
-      - name: Upload build artifact
+      - name: Build-Artefakt hochladen
         uses: actions/upload-artifact@v4
         with:
-          name: KatzenCasino
+          name: KatzenCasino-${{ steps.ver.outputs.version }}
           path: dist/KatzenCasino.zip
 
-      - name: Create release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Release erstellen
+        if: steps.ver.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Katzen-Casino ${{ steps.ver.outputs.version }}
+          body_path: release-notes.md
           files: dist/KatzenCasino.zip
-          generate_release_notes: true
+          make_latest: true
