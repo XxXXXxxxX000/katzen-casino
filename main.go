@@ -5,7 +5,8 @@
 //	Modus "Roulette": Trifft die gezogene Zahl deine Zahl  -> Strafe, sonst Katze.
 //	Modus "Raten":    Triffst du die gezogene Zahl nicht   -> Strafe, sonst Katze.
 //
-// Strafen (zufällig aus den angehakten): Ton stumm, Lautstärke 100 %, alle Fenster minimieren.
+// Strafen (zufällig aus den angehakten): Ton stumm, Lautstärke 100 %, alle Fenster minimieren,
+// Maus wegteleportieren.
 // Bei Gewinn erscheint die Daumen-hoch-Katze und das Spiel fängt von vorne an.
 package main
 
@@ -75,6 +76,7 @@ var (
 	procInvalidateRect      = user32.NewProc("InvalidateRect")
 	procEnableWindow        = user32.NewProc("EnableWindow")
 	procSetProcessDPIAware  = user32.NewProc("SetProcessDPIAware")
+	procSetCursorPos        = user32.NewProc("SetCursorPos")
 
 	procCreateFontW       = gdi32.NewProc("CreateFontW")
 	procStretchDIBits     = gdi32.NewProc("StretchDIBits")
@@ -154,7 +156,12 @@ const (
 	SM_CYSCREEN = 1
 	SM_CXSMICON = 49
 	SM_CYSMICON = 50
-	LOGPIXELSX  = 88
+	// virtueller Bildschirm = alle Monitore zusammen
+	SM_XVIRTUALSCREEN  = 76
+	SM_YVIRTUALSCREEN  = 77
+	SM_CXVIRTUALSCREEN = 78
+	SM_CYVIRTUALSCREEN = 79
+	LOGPIXELSX         = 88
 
 	DT_CENTER     = 0x01
 	DT_VCENTER    = 0x04
@@ -181,6 +188,7 @@ const (
 
 	timerSpin    = 10
 	timerRestore = 11
+	timerMouse   = 12
 	timerPopup   = 1
 )
 
@@ -290,7 +298,7 @@ var (
 
 	hTitle, hSub, hOdds, hOddsHint, hGuess, hGuessHint uintptr
 	hRadioRoulette, hRadioRaten                        uintptr
-	hChkMute, hChkLoud, hChkMin                        uintptr
+	hChkMute, hChkLoud, hChkMin, hChkMouse             uintptr
 	hBtn, hNumber, hStatus                             uintptr
 
 	fontNormal, fontBold, fontTitle, fontBig, fontButton uintptr
@@ -311,6 +319,7 @@ var (
 
 	spinning                    bool
 	spinTicks, spinN, spinGuess int
+	mouseJumps                  int
 	popupCaption                string
 )
 
@@ -435,6 +444,29 @@ func minimizeAll() {
 	call(procSetTimer, mainHwnd, timerRestore, 1500, 0)
 }
 
+// jumpMouse setzt den Mauszeiger an eine zufällige Stelle (über alle Monitore).
+func jumpMouse() {
+	x0 := int(int32(call(procGetSystemMetrics, SM_XVIRTUALSCREEN)))
+	y0 := int(int32(call(procGetSystemMetrics, SM_YVIRTUALSCREEN)))
+	cx := int(call(procGetSystemMetrics, SM_CXVIRTUALSCREEN))
+	cy := int(call(procGetSystemMetrics, SM_CYVIRTUALSCREEN))
+	if cx <= 0 || cy <= 0 {
+		cx = int(call(procGetSystemMetrics, SM_CXSCREEN))
+		cy = int(call(procGetSystemMetrics, SM_CYSCREEN))
+		x0, y0 = 0, 0
+	}
+	x := x0 + rand.IntN(cx)
+	y := y0 + rand.IntN(cy)
+	call(procSetCursorPos, uintptr(x), uintptr(y))
+}
+
+// teleportMouse lässt die Maus ein paar Mal wild springen; sie bleibt am letzten Ort.
+func teleportMouse() {
+	mouseJumps = 8
+	jumpMouse()
+	call(procSetTimer, mainHwnd, timerMouse, 90, 0)
+}
+
 // ---------------------------------------------------------------- Spiel ---
 
 func updateHint() {
@@ -462,7 +494,7 @@ func startSpin() {
 		focusGuess()
 		return
 	}
-	if !isChecked(hChkMute) && !isChecked(hChkLoud) && !isChecked(hChkMin) {
+	if !isChecked(hChkMute) && !isChecked(hChkLoud) && !isChecked(hChkMin) && !isChecked(hChkMouse) {
 		setStatus("Hak mindestens eine Strafe an.", colRed)
 		return
 	}
@@ -507,13 +539,16 @@ func resolve() {
 		if isChecked(hChkMin) {
 			opts = append(opts, 2)
 		}
+		if isChecked(hChkMouse) {
+			opts = append(opts, 3)
+		}
 		p := opts[rand.IntN(len(opts))]
 
 		head := "Daneben! Gezogen wurde die " + r + ", du hattest die " + g + "."
 		if roulette {
 			head = "Erwischt! Die " + r + " war genau deine Zahl."
 		}
-		what := [...]string{"Ton aus.", "Lautstärke auf 100 %!", "Alle Fenster werden minimiert!"}[p]
+		what := [...]string{"Ton aus.", "Lautstärke auf 100 %!", "Alle Fenster werden minimiert!", "Deine Maus wird wegteleportiert!"}[p]
 
 		setNumber(r, colRed)
 		setStatus(head+"\r\nStrafe: "+what, colRed)
@@ -527,6 +562,8 @@ func resolve() {
 			maxVolume()
 		case 2:
 			minimizeAll()
+		case 3:
+			teleportMouse()
 		}
 		return
 	}
@@ -596,6 +633,12 @@ func mainProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		switch wParam {
 		case timerSpin:
 			spinTick()
+		case timerMouse:
+			mouseJumps--
+			jumpMouse()
+			if mouseJumps <= 0 {
+				call(procKillTimer, hwnd, timerMouse)
+			}
 		case timerRestore:
 			call(procKillTimer, hwnd, timerRestore)
 			call(procShowWindow, hwnd, SW_RESTORE)
@@ -707,11 +750,13 @@ func buildControls() {
 	hChkMin = ctl(0, "BUTTON", "Alle Fenster minimieren", BS_AUTOCHECKBOX|WS_TABSTOP, fldX, 292, 290, 24, 108, fontNormal)
 	setCheck(hChkMute)
 	setCheck(hChkLoud)
+	hChkMouse = ctl(0, "BUTTON", "Maus wegteleportieren", BS_AUTOCHECKBOX|WS_TABSTOP, fldX, 318, 290, 24, 111, fontNormal)
 	setCheck(hChkMin)
+	setCheck(hChkMouse)
 
-	hBtn = ctl(0, "BUTTON", "Drehen!", BS_DEFPUSHBUTTON|WS_GROUP|WS_TABSTOP, lblX, 334, 400, 46, idSpin, fontButton)
-	hNumber = ctl(0, "STATIC", "?", SS_CENTER, lblX, 390, 400, 60, idStatic, fontBig)
-	hStatus = ctl(0, "STATIC", "Zahl eingeben und auf Drehen drücken (oder Enter).", SS_CENTER, lblX, 454, 400, 48, idStatic, fontNormal)
+	hBtn = ctl(0, "BUTTON", "Drehen!", BS_DEFPUSHBUTTON|WS_GROUP|WS_TABSTOP, lblX, 360, 400, 46, idSpin, fontButton)
+	hNumber = ctl(0, "STATIC", "?", SS_CENTER, lblX, 416, 400, 60, idStatic, fontBig)
+	hStatus = ctl(0, "STATIC", "Zahl eingeben und auf Drehen drücken (oder Enter).", SS_CENTER, lblX, 480, 400, 48, idStatic, fontNormal)
 
 	updateHint()
 }
@@ -765,7 +810,7 @@ func main() {
 	call(procRegisterClassExW, uintptr(unsafe.Pointer(&pc)))
 
 	style := uintptr(WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX)
-	r := rect{0, 0, int32(S(460)), int32(S(516))}
+	r := rect{0, 0, int32(S(460)), int32(S(542))}
 	call(procAdjustWindowRectEx, uintptr(unsafe.Pointer(&r)), style, 0, WS_EX_CONTROLPARENT)
 	ww, wh := int(r.right-r.left), int(r.bottom-r.top)
 	x := (int(call(procGetSystemMetrics, SM_CXSCREEN)) - ww) / 2

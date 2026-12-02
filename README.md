@@ -25,6 +25,7 @@ Keine Installation nötig (Windows 10/11, 64 Bit).
 - 🔇 Ton stumm schalten
 - 🔊 Lautstärke auf 100 %
 - 🗕 Alle Fenster minimieren (das Spiel kommt nach 1,5 s von selbst zurück)
+- 🖱️ Maus wegteleportieren (springt ein paar Mal wild herum und bleibt irgendwo stehen)
 
 **Gewonnen:** Die Katze erscheint, nach 3 Sekunden oder einem Klick beginnt eine neue Runde.
 
@@ -43,10 +44,11 @@ Icon, Manifest und Versionsinfo stecken in `rsrc_windows_amd64.syso` (erzeugt au
 Ein Tag pushen, den Rest erledigt GitHub Actions (baut die `.exe` und hängt die ZIP an ein neues Release):
 
 ```sh
-git tag v1.0.1
-git push origin v1.0.1
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
 ## Versionen
 
+- **v1.1.0** – neue Strafe: Maus wird wegteleportiert (auch über mehrere Monitore).
 - **v1.0.0** – erste Version: Roulette- und Raten-Modus, drei Strafen, Katzen-Popup, Versionsnummer im Fenstertitel.
