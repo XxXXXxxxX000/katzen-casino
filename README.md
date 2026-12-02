@@ -26,6 +26,9 @@ Keine Installation nötig (Windows 10/11, 64 Bit).
 - 🔊 Lautstärke auf 100 %
 - 🗕 Alle Fenster minimieren (das Spiel kommt nach 1,5 s von selbst zurück)
 - 🖱️ Maus wegteleportieren (springt ein paar Mal wild herum und bleibt irgendwo stehen)
+- 📺 Video abspielen (öffnet ein Video im Browser und dreht auf 100 % auf)
+
+Mit **Aktive Strafen verbergen** siehst du vorher nicht, welche Strafe kommt – nur „Überraschung“.
 
 **Gewonnen:** Die Katze erscheint, nach 3 Sekunden oder einem Klick beginnt eine neue Runde.
 
@@ -49,5 +52,6 @@ Pushes ohne neue Versionsnummer bauen nur (Download unter *Actions → Artefakte
 
 ## Versionen
 
+- **v1.2.0** – neue Video-Strafe (Browser + 100 % Lautstärke) und Überraschungsmodus zum Verbergen der aktiven Strafen.
 - **v1.1.0** – neue Strafe: Maus wird wegteleportiert (auch über mehrere Monitore).
 - **v1.0.0** – erste Version: Roulette- und Raten-Modus, drei Strafen, Katzen-Popup, Versionsnummer im Fenstertitel.

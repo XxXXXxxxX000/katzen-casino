@@ -38,6 +38,9 @@ var (
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
 	ole32    = syscall.NewLazyDLL("ole32.dll")
 	comctl32 = syscall.NewLazyDLL("comctl32.dll")
+	shell32  = syscall.NewLazyDLL("shell32.dll")
+
+	procShellExecuteW = shell32.NewProc("ShellExecuteW")
 
 	procRegisterClassExW    = user32.NewProc("RegisterClassExW")
 	procCreateWindowExW     = user32.NewProc("CreateWindowExW")
@@ -184,6 +187,7 @@ const (
 	idSpin   = 1
 	idOdds   = 101
 	idGuess  = 102
+	idHide   = 120
 	idStatic = 0xFFFF
 
 	timerSpin    = 10
@@ -298,8 +302,12 @@ var (
 
 	hTitle, hSub, hOdds, hOddsHint, hGuess, hGuessHint uintptr
 	hRadioRoulette, hRadioRaten                        uintptr
-	hChkMute, hChkLoud, hChkMin, hChkMouse             uintptr
+	hChkMute, hChkLoud, hChkMin, hChkMouse, hChkTube   uintptr
+	hStrafenLabel, hChkHide, hHiddenLabel              uintptr
 	hBtn, hNumber, hStatus                             uintptr
+
+	// youtubeURL ist die Strafen-Seite, die im Standardbrowser geöffnet wird.
+	youtubeURL = "https://www.youtube.com/watch?v=iDLmYZ5HqgM"
 
 	fontNormal, fontBold, fontTitle, fontBig, fontButton uintptr
 	whiteBrush                                           uintptr
@@ -467,6 +475,30 @@ func teleportMouse() {
 	call(procSetTimer, mainHwnd, timerMouse, 90, 0)
 }
 
+// openYoutube dreht auf 100 % auf und öffnet das Video im Standardbrowser.
+func openYoutube() {
+	maxVolume()
+	call(procShellExecuteW, 0,
+		uintptr(unsafe.Pointer(w("open"))),
+		uintptr(unsafe.Pointer(w(youtubeURL))), 0, 0, SW_SHOW)
+}
+
+// setHidden blendet die angehakten Strafen ein oder aus (Überraschungsmodus).
+func setHidden(hide bool) {
+	show := uintptr(SW_SHOW)
+	if hide {
+		show = 0 // SW_HIDE
+	}
+	for _, h := range []uintptr{hStrafenLabel, hChkMute, hChkLoud, hChkMin, hChkMouse, hChkTube} {
+		call(procShowWindow, h, show)
+	}
+	ph := uintptr(0) // SW_HIDE
+	if hide {
+		ph = SW_SHOW
+	}
+	call(procShowWindow, hHiddenLabel, ph)
+}
+
 // ---------------------------------------------------------------- Spiel ---
 
 func updateHint() {
@@ -494,7 +526,7 @@ func startSpin() {
 		focusGuess()
 		return
 	}
-	if !isChecked(hChkMute) && !isChecked(hChkLoud) && !isChecked(hChkMin) && !isChecked(hChkMouse) {
+	if !isChecked(hChkMute) && !isChecked(hChkLoud) && !isChecked(hChkMin) && !isChecked(hChkMouse) && !isChecked(hChkTube) {
 		setStatus("Hak mindestens eine Strafe an.", colRed)
 		return
 	}
@@ -542,13 +574,19 @@ func resolve() {
 		if isChecked(hChkMouse) {
 			opts = append(opts, 3)
 		}
+		if isChecked(hChkTube) {
+			opts = append(opts, 4)
+		}
 		p := opts[rand.IntN(len(opts))]
 
 		head := "Daneben! Gezogen wurde die " + r + ", du hattest die " + g + "."
 		if roulette {
 			head = "Erwischt! Die " + r + " war genau deine Zahl."
 		}
-		what := [...]string{"Ton aus.", "Lautstärke auf 100 %!", "Alle Fenster werden minimiert!", "Deine Maus wird wegteleportiert!"}[p]
+		what := [...]string{"Ton aus.", "Lautstärke auf 100 %!", "Alle Fenster werden minimiert!", "Deine Maus wird wegteleportiert!", "Ein Video wird dir um die Ohren gehauen!"}[p]
+		if isChecked(hChkHide) {
+			what = "Überraschung! 🙈" // im Verborgen-Modus nicht verraten, welche Strafe kommt
+		}
 
 		setNumber(r, colRed)
 		setStatus(head+"\r\nStrafe: "+what, colRed)
@@ -564,6 +602,8 @@ func resolve() {
 			minimizeAll()
 		case 3:
 			teleportMouse()
+		case 4:
+			openYoutube()
 		}
 		return
 	}
@@ -627,6 +667,8 @@ func mainProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			startSpin()
 		case id == idOdds && code == EN_CHANGE:
 			updateHint()
+		case id == idHide && code == BN_CLICKED:
+			setHidden(isChecked(hChkHide))
 		}
 		return 0 // auch IDCANCEL (Esc) ignorieren
 	case WM_TIMER:
@@ -744,19 +786,26 @@ func buildControls() {
 	hRadioRaten = ctl(0, "BUTTON", "Raten – falsche Zahl = Strafe", BS_AUTORADIOBUTTON, fldX, 200, 290, 24, 105, fontNormal)
 	setCheck(hRadioRoulette)
 
-	ctl(0, "STATIC", "Strafen:", SS_LEFT, lblX, 242, 125, 24, idStatic, fontNormal)
+	hStrafenLabel = ctl(0, "STATIC", "Strafen:", SS_LEFT, lblX, 242, 125, 24, idStatic, fontNormal)
 	hChkMute = ctl(0, "BUTTON", "Ton stumm schalten", BS_AUTOCHECKBOX|WS_GROUP|WS_TABSTOP, fldX, 240, 290, 24, 106, fontNormal)
 	hChkLoud = ctl(0, "BUTTON", "Lautstärke auf 100 %", BS_AUTOCHECKBOX|WS_TABSTOP, fldX, 266, 290, 24, 107, fontNormal)
 	hChkMin = ctl(0, "BUTTON", "Alle Fenster minimieren", BS_AUTOCHECKBOX|WS_TABSTOP, fldX, 292, 290, 24, 108, fontNormal)
+	hChkMouse = ctl(0, "BUTTON", "Maus wegteleportieren", BS_AUTOCHECKBOX|WS_TABSTOP, fldX, 318, 290, 24, 111, fontNormal)
+	hChkTube = ctl(0, "BUTTON", "Video abspielen (laut)", BS_AUTOCHECKBOX|WS_TABSTOP, fldX, 344, 290, 24, 112, fontNormal)
 	setCheck(hChkMute)
 	setCheck(hChkLoud)
-	hChkMouse = ctl(0, "BUTTON", "Maus wegteleportieren", BS_AUTOCHECKBOX|WS_TABSTOP, fldX, 318, 290, 24, 111, fontNormal)
 	setCheck(hChkMin)
 	setCheck(hChkMouse)
+	setCheck(hChkTube)
+	// Platzhalter für den Verborgen-Modus (liegt über den Checkboxen, anfangs versteckt).
+	hHiddenLabel = ctl(0, "STATIC", "Strafen: verborgen 🙈 – du weißt nicht, was kommt.", SS_LEFT, lblX, 242, 390, 24, idStatic, fontNormal)
+	call(procShowWindow, hHiddenLabel, 0)
 
-	hBtn = ctl(0, "BUTTON", "Drehen!", BS_DEFPUSHBUTTON|WS_GROUP|WS_TABSTOP, lblX, 360, 400, 46, idSpin, fontButton)
-	hNumber = ctl(0, "STATIC", "?", SS_CENTER, lblX, 416, 400, 60, idStatic, fontBig)
-	hStatus = ctl(0, "STATIC", "Zahl eingeben und auf Drehen drücken (oder Enter).", SS_CENTER, lblX, 480, 400, 48, idStatic, fontNormal)
+	hChkHide = ctl(0, "BUTTON", "Aktive Strafen verbergen (Überraschungsmodus)", BS_AUTOCHECKBOX|WS_GROUP|WS_TABSTOP, lblX, 376, 420, 24, idHide, fontNormal)
+
+	hBtn = ctl(0, "BUTTON", "Drehen!", BS_DEFPUSHBUTTON|WS_GROUP|WS_TABSTOP, lblX, 410, 400, 46, idSpin, fontButton)
+	hNumber = ctl(0, "STATIC", "?", SS_CENTER, lblX, 466, 400, 60, idStatic, fontBig)
+	hStatus = ctl(0, "STATIC", "Zahl eingeben und auf Drehen drücken (oder Enter).", SS_CENTER, lblX, 530, 400, 48, idStatic, fontNormal)
 
 	updateHint()
 }
@@ -810,7 +859,7 @@ func main() {
 	call(procRegisterClassExW, uintptr(unsafe.Pointer(&pc)))
 
 	style := uintptr(WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX)
-	r := rect{0, 0, int32(S(460)), int32(S(542))}
+	r := rect{0, 0, int32(S(460)), int32(S(592))}
 	call(procAdjustWindowRectEx, uintptr(unsafe.Pointer(&r)), style, 0, WS_EX_CONTROLPARENT)
 	ww, wh := int(r.right-r.left), int(r.bottom-r.top)
 	x := (int(call(procGetSystemMetrics, SM_CXSCREEN)) - ww) / 2
