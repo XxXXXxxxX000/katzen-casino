@@ -1,0 +1,52 @@
+# Katzen-Casino 🐱👍
+
+Ein kleines Glücksspiel für Windows: Chance einstellen, Zahl wählen, drehen.
+Wer verliert, kriegt eine Strafe. Wer gewinnt, kriegt die Daumen-hoch-Katze.
+
+## Download
+
+Die fertige `.exe` gibt es unter **[Releases](../../releases/latest)** → `KatzenCasino.zip` herunterladen, entpacken, `KatzenCasino.exe` starten.
+Keine Installation nötig (Windows 10/11, 64 Bit).
+
+> Windows zeigt beim ersten Start evtl. „Der Computer wurde durch Windows geschützt“, weil die Datei nicht signiert ist.
+> Dann auf **Weitere Informationen → Trotzdem ausführen** klicken.
+
+## So geht's
+
+1. **Chance** einstellen, z. B. `1 zu 6` (2 bis 1000).
+2. **Deine Zahl** eingeben (1 bis N).
+3. **Modus** wählen:
+   - **Roulette** – trifft die gezogene Zahl deine Zahl → Strafe, sonst Katze.
+   - **Raten** – rätst du falsch → Strafe, rätst du richtig → Katze.
+4. **Drehen!** (oder Enter).
+
+**Strafen** (zufällig aus den angehakten):
+
+- 🔇 Ton stumm schalten
+- 🔊 Lautstärke auf 100 %
+- 🗕 Alle Fenster minimieren (das Spiel kommt nach 1,5 s von selbst zurück)
+
+**Gewonnen:** Die Katze erscheint, nach 3 Sekunden oder einem Klick beginnt eine neue Runde.
+
+## Selbst bauen
+
+Braucht nur [Go](https://go.dev) (1.24+), läuft auch unter Linux/macOS:
+
+```sh
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-H windowsgui -s -w" -o KatzenCasino.exe .
+```
+
+Icon, Manifest und Versionsinfo stecken in `rsrc_windows_amd64.syso` (erzeugt aus `app.rc`).
+
+## Neue Version veröffentlichen
+
+Ein Tag pushen, den Rest erledigt GitHub Actions (baut die `.exe` und hängt die ZIP an ein neues Release):
+
+```sh
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+## Versionen
+
+- **v1.0.0** – erste Version: Roulette- und Raten-Modus, drei Strafen, Katzen-Popup, Versionsnummer im Fenstertitel.
