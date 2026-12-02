@@ -27,8 +27,11 @@ Keine Installation nötig (Windows 10/11, 64 Bit).
 - 🗕 Alle Fenster minimieren (das Spiel kommt nach 1,5 s von selbst zurück)
 - 🖱️ Maus wegteleportieren (springt ein paar Mal wild herum und bleibt irgendwo stehen)
 - 📺 Video abspielen (öffnet ein Video im Browser und dreht auf 100 % auf)
+- 👻 Jumpscare (ein Bild erscheint kurz bildschirmfüllend mit Schreck-Ton; verschwindet von selbst oder per Klick/Taste)
 
 Mit **Aktive Strafen verbergen** siehst du vorher nicht, welche Strafe kommt – nur „Überraschung“.
+
+Mit **CHAOS-Modus** geht bei jeder Niederlage alles Angehakte gleichzeitig los – plus wackelndes, blinkendes Fenster und Buzzer. Je länger die Pech-Strähne, desto wilder. Ein Gewinn setzt sie zurück. Das Spielfenster lässt sich dabei jederzeit normal schließen.
 
 **Gewonnen:** Die Katze erscheint, nach 3 Sekunden oder einem Klick beginnt eine neue Runde.
 
@@ -52,6 +55,7 @@ Pushes ohne neue Versionsnummer bauen nur (Download unter *Actions → Artefakte
 
 ## Versionen
 
+- **v1.3.0** – CHAOS-Modus (alle Strafen gleichzeitig, eskaliert mit der Pech-Strähne) und Jumpscare-Strafe mit eigenem Bild.
 - **v1.2.0** – neue Video-Strafe (Browser + 100 % Lautstärke) und Überraschungsmodus zum Verbergen der aktiven Strafen.
 - **v1.1.0** – neue Strafe: Maus wird wegteleportiert (auch über mehrere Monitore).
 - **v1.0.0** – erste Version: Roulette- und Raten-Modus, drei Strafen, Katzen-Popup, Versionsnummer im Fenstertitel.

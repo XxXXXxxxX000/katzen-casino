@@ -25,6 +25,9 @@ import (
 //go:embed katze.png
 var katzePNG []byte
 
+//go:embed scare.png
+var scarePNG []byte
+
 // version wird beim Build per -ldflags "-X main.version=v1.2.3" gesetzt.
 var version = "dev"
 
@@ -80,6 +83,9 @@ var (
 	procEnableWindow        = user32.NewProc("EnableWindow")
 	procSetProcessDPIAware  = user32.NewProc("SetProcessDPIAware")
 	procSetCursorPos        = user32.NewProc("SetCursorPos")
+	procGetWindowRect       = user32.NewProc("GetWindowRect")
+	procMoveWindow          = user32.NewProc("MoveWindow")
+	procFlashWindowEx       = user32.NewProc("FlashWindowEx")
 
 	procCreateFontW       = gdi32.NewProc("CreateFontW")
 	procStretchDIBits     = gdi32.NewProc("StretchDIBits")
@@ -92,6 +98,7 @@ var (
 	procSelectObject      = gdi32.NewProc("SelectObject")
 
 	procGetModuleHandleW = kernel32.NewProc("GetModuleHandleW")
+	procBeep             = kernel32.NewProc("Beep")
 
 	procCoInitializeEx   = ole32.NewProc("CoInitializeEx")
 	procCoCreateInstance = ole32.NewProc("CoCreateInstance")
@@ -133,6 +140,7 @@ const (
 	WM_TIMER          = 0x0113
 	WM_CTLCOLORSTATIC = 0x0138
 	WM_LBUTTONUP      = 0x0202
+	WM_RBUTTONUP      = 0x0205
 	WM_APP            = 0x8000
 	wmAppNewRound     = WM_APP + 1
 
@@ -179,6 +187,7 @@ const (
 	VK_VOLUME_UP          = 0xAF
 	VK_LWIN               = 0x5B
 	MB_ICONEXCLAMATION    = 0x30
+	MB_ICONHAND           = 0x10
 
 	CLSCTX_ALL               = 0x17
 	COINIT_APARTMENTTHREADED = 0x2
@@ -188,11 +197,14 @@ const (
 	idOdds   = 101
 	idGuess  = 102
 	idHide   = 120
+	idChaos  = 121
 	idStatic = 0xFFFF
 
 	timerSpin    = 10
 	timerRestore = 11
 	timerMouse   = 12
+	timerScare   = 13
+	timerShake   = 14
 	timerPopup   = 1
 )
 
@@ -303,11 +315,22 @@ var (
 	hTitle, hSub, hOdds, hOddsHint, hGuess, hGuessHint uintptr
 	hRadioRoulette, hRadioRaten                        uintptr
 	hChkMute, hChkLoud, hChkMin, hChkMouse, hChkTube   uintptr
+	hChkScare, hChkChaos                               uintptr
 	hStrafenLabel, hChkHide, hHiddenLabel              uintptr
 	hBtn, hNumber, hStatus                             uintptr
 
 	// youtubeURL ist die Strafen-Seite, die im Standardbrowser geöffnet wird.
 	youtubeURL = "https://www.youtube.com/watch?v=iDLmYZ5HqgM"
+
+	// Jumpscare-Bild als DIB.
+	scarePix       []byte
+	scareBmi       bitmapInfo
+	scareW, scareH int
+	scareHwnd      uintptr
+
+	lossStreak                     int // Pech-Strähne im Chaos-Modus
+	shakeTicks                     int
+	shakeX, shakeY, shakeW, shakeH int32
 
 	fontNormal, fontBold, fontTitle, fontBig, fontButton uintptr
 	whiteBrush                                           uintptr
@@ -425,11 +448,19 @@ func muteSound() {
 	key(VK_VOLUME_MUTE, KEYEVENTF_EXTENDEDKEY) // Fallback: Mute-Taste
 }
 
-func maxVolume() {
+// volMaxQuiet dreht die Lautstärke auf 100 % und hebt die Stummschaltung auf.
+func volMaxQuiet() bool {
 	if vol := endpointVolume(); vol != 0 {
 		comCall(vol, 14, 0, 0)                             // SetMute(FALSE, NULL)
 		comCall(vol, 7, uintptr(math.Float32bits(1.0)), 0) // SetMasterVolumeLevelScalar(1.0, NULL)
 		comCall(vol, 2)
+		return true
+	}
+	return false
+}
+
+func maxVolume() {
+	if volMaxQuiet() {
 		key(VK_VOLUME_UP, KEYEVENTF_EXTENDEDKEY) // zeigt die Lautstärke-Anzeige von Windows
 	} else {
 		for i := 0; i < 50; i++ { // Fallback: 50x Lauter-Taste
@@ -437,6 +468,131 @@ func maxVolume() {
 		}
 	}
 	call(procMessageBeep, MB_ICONEXCLAMATION)
+}
+
+// beepAsync spielt eine Tonfolge im Hintergrund, ohne die Oberfläche zu blockieren.
+func beepAsync(pairs [][2]int) {
+	go func() {
+		for _, p := range pairs {
+			call(procBeep, uintptr(p[0]), uintptr(p[1]))
+		}
+	}()
+}
+
+// buzzer: harter Summ-Ton, wird mit der Pech-Strähne länger.
+func buzzer() {
+	n := 2 + lossStreak
+	if n > 6 {
+		n = 6
+	}
+	var seq [][2]int
+	for i := 0; i < n; i++ {
+		seq = append(seq, [2]int{170, 110}, [2]int{90, 110})
+	}
+	beepAsync(seq)
+}
+
+// flashNow lässt das Fenster/Taskleisten-Symbol blinken.
+func flashNow() {
+	var fi struct {
+		cbSize  uint32
+		_       uint32
+		hwnd    uintptr
+		flags   uint32
+		count   uint32
+		timeout uint32
+		_       uint32
+	}
+	fi.cbSize = uint32(unsafe.Sizeof(fi))
+	fi.hwnd = mainHwnd
+	fi.flags = 3 // FLASHW_ALL
+	fi.count = uint32(6 + lossStreak*2)
+	call(procFlashWindowEx, uintptr(unsafe.Pointer(&fi)))
+}
+
+// shakeWindow lässt das Spielfenster kurz zittern und setzt es zurück.
+func shakeWindow() {
+	if shakeTicks > 0 {
+		return // läuft schon
+	}
+	var rc rect
+	call(procGetWindowRect, mainHwnd, uintptr(unsafe.Pointer(&rc)))
+	shakeX, shakeY = rc.left, rc.top
+	shakeW, shakeH = rc.right-rc.left, rc.bottom-rc.top
+	shakeTicks = 14 + lossStreak*2
+	if shakeTicks > 50 {
+		shakeTicks = 50
+	}
+	call(procSetTimer, mainHwnd, timerShake, 24, 0)
+}
+
+func shakeTick() {
+	shakeTicks--
+	if shakeTicks <= 0 {
+		call(procKillTimer, mainHwnd, timerShake)
+		call(procMoveWindow, mainHwnd, uintptr(shakeX), uintptr(shakeY), uintptr(shakeW), uintptr(shakeH), 1)
+		return
+	}
+	amp := 7 + lossStreak*2
+	if amp > 28 {
+		amp = 28
+	}
+	dx := rand.IntN(amp*2+1) - amp
+	dy := rand.IntN(amp*2+1) - amp
+	call(procMoveWindow, mainHwnd,
+		uintptr(int(shakeX)+dx), uintptr(int(shakeY)+dy), uintptr(shakeW), uintptr(shakeH), 1)
+}
+
+// chaosFire: im Chaos-Modus geht bei einer Niederlage alles gleichzeitig los.
+func chaosFire() {
+	flashNow()
+	shakeWindow()
+	buzzer()
+	if isChecked(hChkLoud) {
+		maxVolume()
+	} else if isChecked(hChkMute) {
+		muteSound()
+	}
+	if isChecked(hChkMin) {
+		minimizeAll()
+	}
+	if isChecked(hChkMouse) {
+		teleportMouse()
+	}
+	if isChecked(hChkTube) {
+		openYoutube()
+	}
+	if isChecked(hChkScare) {
+		showScare()
+	}
+}
+
+// showScare: Vollbild-Schreck mit dem Bild und einem lauten Ton.
+func showScare() {
+	if scareHwnd != 0 || len(scarePix) == 0 {
+		return
+	}
+	volMaxQuiet()
+	beepAsync([][2]int{{900, 90}, {140, 160}, {900, 90}})
+	call(procMessageBeep, MB_ICONHAND)
+
+	x0 := int(int32(call(procGetSystemMetrics, SM_XVIRTUALSCREEN)))
+	y0 := int(int32(call(procGetSystemMetrics, SM_YVIRTUALSCREEN)))
+	cx := int(call(procGetSystemMetrics, SM_CXVIRTUALSCREEN))
+	cy := int(call(procGetSystemMetrics, SM_CYVIRTUALSCREEN))
+	if cx <= 0 || cy <= 0 {
+		cx = int(call(procGetSystemMetrics, SM_CXSCREEN))
+		cy = int(call(procGetSystemMetrics, SM_CYSCREEN))
+		x0, y0 = 0, 0
+	}
+	scareHwnd = call(procCreateWindowExW, WS_EX_TOPMOST|WS_EX_TOOLWINDOW,
+		uintptr(unsafe.Pointer(w("KatzenCasinoScare"))), 0,
+		WS_POPUP|WS_VISIBLE, uintptr(x0), uintptr(y0), uintptr(cx), uintptr(cy), 0, 0, hInst, 0)
+	if scareHwnd == 0 {
+		return
+	}
+	call(procSetForegroundWindow, scareHwnd)
+	call(procSetTimer, scareHwnd, timerScare, 1300, 0)
 }
 
 func minimizeAll() {
@@ -489,7 +645,7 @@ func setHidden(hide bool) {
 	if hide {
 		show = 0 // SW_HIDE
 	}
-	for _, h := range []uintptr{hStrafenLabel, hChkMute, hChkLoud, hChkMin, hChkMouse, hChkTube} {
+	for _, h := range []uintptr{hStrafenLabel, hChkMute, hChkLoud, hChkMin, hChkMouse, hChkTube, hChkScare} {
 		call(procShowWindow, h, show)
 	}
 	ph := uintptr(0) // SW_HIDE
@@ -526,8 +682,10 @@ func startSpin() {
 		focusGuess()
 		return
 	}
-	if !isChecked(hChkMute) && !isChecked(hChkLoud) && !isChecked(hChkMin) && !isChecked(hChkMouse) && !isChecked(hChkTube) {
-		setStatus("Hak mindestens eine Strafe an.", colRed)
+	anyStrafe := isChecked(hChkMute) || isChecked(hChkLoud) || isChecked(hChkMin) ||
+		isChecked(hChkMouse) || isChecked(hChkTube) || isChecked(hChkScare)
+	if !anyStrafe && !isChecked(hChkChaos) {
+		setStatus("Hak mindestens eine Strafe an (oder den Chaos-Modus).", colRed)
 		return
 	}
 	spinN, spinGuess, spinTicks = n, g, 0
@@ -560,7 +718,25 @@ func resolve() {
 	r, g := strconv.Itoa(rolled), strconv.Itoa(spinGuess)
 	setText(hBtn, "Drehen!")
 
+	head := "Daneben! Gezogen wurde die " + r + ", du hattest die " + g + "."
+	if roulette {
+		head = "Erwischt! Die " + r + " war genau deine Zahl."
+	}
+
 	if punish {
+		setNumber(r, colRed)
+		call(procEnableWindow, hBtn, 1)
+		focusGuess()
+
+		// Chaos-Modus: alles auf einmal, mit steigender Pech-Strähne.
+		if isChecked(hChkChaos) {
+			lossStreak++
+			setStatus(head+"\r\n💥 CHAOS! Pech-Strähne: "+strconv.Itoa(lossStreak), colRed)
+			chaosFire()
+			return
+		}
+
+		// Sonst: eine zufällige der angehakten Strafen.
 		var opts []int
 		if isChecked(hChkMute) {
 			opts = append(opts, 0)
@@ -577,21 +753,16 @@ func resolve() {
 		if isChecked(hChkTube) {
 			opts = append(opts, 4)
 		}
+		if isChecked(hChkScare) {
+			opts = append(opts, 5)
+		}
 		p := opts[rand.IntN(len(opts))]
 
-		head := "Daneben! Gezogen wurde die " + r + ", du hattest die " + g + "."
-		if roulette {
-			head = "Erwischt! Die " + r + " war genau deine Zahl."
-		}
-		what := [...]string{"Ton aus.", "Lautstärke auf 100 %!", "Alle Fenster werden minimiert!", "Deine Maus wird wegteleportiert!", "Ein Video wird dir um die Ohren gehauen!"}[p]
+		what := [...]string{"Ton aus.", "Lautstärke auf 100 %!", "Alle Fenster werden minimiert!", "Deine Maus wird wegteleportiert!", "Ein Video wird dir um die Ohren gehauen!", "JUMPSCARE!"}[p]
 		if isChecked(hChkHide) {
 			what = "Überraschung! 🙈" // im Verborgen-Modus nicht verraten, welche Strafe kommt
 		}
-
-		setNumber(r, colRed)
 		setStatus(head+"\r\nStrafe: "+what, colRed)
-		call(procEnableWindow, hBtn, 1)
-		focusGuess()
 
 		switch p {
 		case 0:
@@ -604,11 +775,14 @@ func resolve() {
 			teleportMouse()
 		case 4:
 			openYoutube()
+		case 5:
+			showScare()
 		}
 		return
 	}
 
-	// Gewonnen -> Katze zeigen, danach neue Runde
+	// Gewonnen -> Pech-Strähne zurücksetzen, Katze zeigen, neue Runde
+	lossStreak = 0
 	setNumber(r, colGreen)
 	if roulette {
 		setStatus("Glück gehabt! Gezogen wurde die "+r+", nicht deine "+g+".", colGreen)
@@ -681,6 +855,8 @@ func mainProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			if mouseJumps <= 0 {
 				call(procKillTimer, hwnd, timerMouse)
 			}
+		case timerShake:
+			shakeTick()
 		case timerRestore:
 			call(procKillTimer, hwnd, timerRestore)
 			call(procShowWindow, hwnd, SW_RESTORE)
@@ -762,6 +938,55 @@ func loadImage() {
 		}
 	}
 	bmi.header = bitmapInfoHeader{biSize: 40, biWidth: int32(imgW), biHeight: -int32(imgH), biPlanes: 1, biBitCount: 32}
+
+	if si, err := png.Decode(bytes.NewReader(scarePNG)); err == nil {
+		sb := si.Bounds()
+		scareW, scareH = sb.Dx(), sb.Dy()
+		scarePix = make([]byte, scareW*scareH*4)
+		j := 0
+		for y := sb.Min.Y; y < sb.Max.Y; y++ {
+			for x := sb.Min.X; x < sb.Max.X; x++ {
+				r, g, bl, _ := si.At(x, y).RGBA()
+				scarePix[j], scarePix[j+1], scarePix[j+2], scarePix[j+3] = byte(bl>>8), byte(g>>8), byte(r>>8), 255
+				j += 4
+			}
+		}
+		scareBmi.header = bitmapInfoHeader{biSize: 40, biWidth: int32(scareW), biHeight: -int32(scareH), biPlanes: 1, biBitCount: 32}
+	}
+}
+
+// scareProc zeichnet das Jumpscare-Bild bildschirmfüllend (Cover-Skalierung).
+func scareProc(hwnd, msg, wParam, lParam uintptr) uintptr {
+	switch msg {
+	case WM_PAINT:
+		var ps paintStruct
+		hdc := call(procBeginPaint, hwnd, uintptr(unsafe.Pointer(&ps)))
+		var rc rect
+		call(procGetClientRect, hwnd, uintptr(unsafe.Pointer(&rc)))
+		sw, sh := int(rc.right), int(rc.bottom)
+		scale := float64(sw) / float64(scareW)
+		if s2 := float64(sh) / float64(scareH); s2 > scale {
+			scale = s2 // Cover: größere Skalierung füllt den ganzen Bildschirm
+		}
+		dw, dh := int(float64(scareW)*scale), int(float64(scareH)*scale)
+		dx, dy := (sw-dw)/2, (sh-dh)/2
+		call(procSetStretchBltMode, hdc, HALFTONE)
+		call(procSetBrushOrgEx, hdc, 0, 0, 0)
+		call(procStretchDIBits, hdc, uintptr(dx), uintptr(dy), uintptr(dw), uintptr(dh),
+			0, 0, uintptr(scareW), uintptr(scareH),
+			uintptr(unsafe.Pointer(&scarePix[0])), uintptr(unsafe.Pointer(&scareBmi)), 0, SRCCOPY)
+		call(procEndPaint, hwnd, uintptr(unsafe.Pointer(&ps)))
+		return 0
+	case WM_LBUTTONUP, WM_RBUTTONUP, WM_KEYDOWN, WM_TIMER:
+		call(procDestroyWindow, hwnd)
+		return 0
+	case WM_DESTROY:
+		call(procKillTimer, hwnd, timerScare)
+		scareHwnd = 0
+		call(procSetForegroundWindow, mainHwnd)
+		return 0
+	}
+	return call(procDefWindowProcW, hwnd, msg, wParam, lParam)
 }
 
 func buildControls() {
@@ -792,20 +1017,23 @@ func buildControls() {
 	hChkMin = ctl(0, "BUTTON", "Alle Fenster minimieren", BS_AUTOCHECKBOX|WS_TABSTOP, fldX, 292, 290, 24, 108, fontNormal)
 	hChkMouse = ctl(0, "BUTTON", "Maus wegteleportieren", BS_AUTOCHECKBOX|WS_TABSTOP, fldX, 318, 290, 24, 111, fontNormal)
 	hChkTube = ctl(0, "BUTTON", "Video abspielen (laut)", BS_AUTOCHECKBOX|WS_TABSTOP, fldX, 344, 290, 24, 112, fontNormal)
+	hChkScare = ctl(0, "BUTTON", "Jumpscare (Bild + Schreck-Ton)", BS_AUTOCHECKBOX|WS_TABSTOP, fldX, 370, 290, 24, 113, fontNormal)
 	setCheck(hChkMute)
 	setCheck(hChkLoud)
 	setCheck(hChkMin)
 	setCheck(hChkMouse)
 	setCheck(hChkTube)
+	setCheck(hChkScare)
 	// Platzhalter für den Verborgen-Modus (liegt über den Checkboxen, anfangs versteckt).
 	hHiddenLabel = ctl(0, "STATIC", "Strafen: verborgen 🙈 – du weißt nicht, was kommt.", SS_LEFT, lblX, 242, 390, 24, idStatic, fontNormal)
 	call(procShowWindow, hHiddenLabel, 0)
 
-	hChkHide = ctl(0, "BUTTON", "Aktive Strafen verbergen (Überraschungsmodus)", BS_AUTOCHECKBOX|WS_GROUP|WS_TABSTOP, lblX, 376, 420, 24, idHide, fontNormal)
+	hChkHide = ctl(0, "BUTTON", "Aktive Strafen verbergen (Überraschungsmodus)", BS_AUTOCHECKBOX|WS_GROUP|WS_TABSTOP, lblX, 402, 420, 24, idHide, fontNormal)
+	hChkChaos = ctl(0, "BUTTON", "CHAOS-Modus – alles gleichzeitig, immer schlimmer", BS_AUTOCHECKBOX|WS_TABSTOP, lblX, 428, 420, 24, idChaos, fontNormal)
 
-	hBtn = ctl(0, "BUTTON", "Drehen!", BS_DEFPUSHBUTTON|WS_GROUP|WS_TABSTOP, lblX, 410, 400, 46, idSpin, fontButton)
-	hNumber = ctl(0, "STATIC", "?", SS_CENTER, lblX, 466, 400, 60, idStatic, fontBig)
-	hStatus = ctl(0, "STATIC", "Zahl eingeben und auf Drehen drücken (oder Enter).", SS_CENTER, lblX, 530, 400, 48, idStatic, fontNormal)
+	hBtn = ctl(0, "BUTTON", "Drehen!", BS_DEFPUSHBUTTON|WS_GROUP|WS_TABSTOP, lblX, 462, 400, 46, idSpin, fontButton)
+	hNumber = ctl(0, "STATIC", "?", SS_CENTER, lblX, 518, 400, 60, idStatic, fontBig)
+	hStatus = ctl(0, "STATIC", "Zahl eingeben und auf Drehen drücken (oder Enter).", SS_CENTER, lblX, 582, 400, 48, idStatic, fontNormal)
 
 	updateHint()
 }
@@ -858,8 +1086,15 @@ func main() {
 	pc.lpszClassName = w("KatzenCasinoPopup")
 	call(procRegisterClassExW, uintptr(unsafe.Pointer(&pc)))
 
+	sc := wc
+	sc.lpfnWndProc = syscall.NewCallback(scareProc)
+	sc.hCursor = call(procLoadCursorW, 0, IDC_ARROW)
+	sc.hbrBackground = 0 // Cover-Skalierung füllt alles, kein Hintergrund nötig
+	sc.lpszClassName = w("KatzenCasinoScare")
+	call(procRegisterClassExW, uintptr(unsafe.Pointer(&sc)))
+
 	style := uintptr(WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX)
-	r := rect{0, 0, int32(S(460)), int32(S(592))}
+	r := rect{0, 0, int32(S(460)), int32(S(644))}
 	call(procAdjustWindowRectEx, uintptr(unsafe.Pointer(&r)), style, 0, WS_EX_CONTROLPARENT)
 	ww, wh := int(r.right-r.left), int(r.bottom-r.top)
 	x := (int(call(procGetSystemMetrics, SM_CXSCREEN)) - ww) / 2
